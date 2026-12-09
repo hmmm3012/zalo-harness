@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zalo-harness",
+  "main": "src/index.js",
+  "compatibility_date": "2025-09-01",
+  "workers_dev": true,
+  "observability": { "enabled": true },
+  "rules": [{ "type": "Text", "globs": ["**/*.html"], "fallthrough": true }],
+  "durable_objects": {
+    "bindings": [{ "name": "CHAT", "class_name": "ChatSession" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ChatSession"] }],
+  "d1_databases": [
+    { "binding": "DB", "database_name": "zalo-harness-db", "database_id": "754ff392-ef6b-476f-98cb-3a149af89163" }
+  ]
+  // Secrets (đặt trong Dashboard hoặc `wrangler secret put`):
+  // ZALO_BOT_TOKEN, ZALO_WEBHOOK_SECRET, DEEPSEEK_API_KEY, ADMIN_TOKEN
+}

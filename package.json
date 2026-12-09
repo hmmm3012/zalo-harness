@@ -1,0 +1,15 @@
+{
+  "name": "zalo-harness",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Bot Zalo hỏi đáp và trợ lý nhóm trên Cloudflare Workers, điều phối bằng DeepSeek",
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "db:init": "wrangler d1 execute zalo-harness-db --remote --file schema.sql"
+  },
+  "devDependencies": {
+    "wrangler": "^4.172.1"
+  }
+}

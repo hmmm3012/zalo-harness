@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Zalo Harness · Quản trị</title>
+<style>
+  :root { --bg:#f6f7f9; --card:#fff; --ink:#1c2430; --mute:#667085; --line:#e4e7ec; --acc:#0068ff; --ok:#12805c; --bad:#c4320a; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; align-items:center; gap:16px; padding:12px 20px; background:var(--card); border-bottom:1px solid var(--line); position:sticky; top:0; z-index:2; }
+  header h1 { font-size:16px; margin:0; }
+  nav { display:flex; gap:4px; flex-wrap:wrap; }
+  nav button { background:none; border:0; padding:6px 10px; border-radius:6px; cursor:pointer; color:var(--mute); font:inherit; }
+  nav button.on { background:#e8f0ff; color:var(--acc); font-weight:600; }
+  main { max-width:1100px; margin:20px auto; padding:0 20px; }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:15px; margin:0 0 12px; }
+  .row { display:flex; gap:12px; flex-wrap:wrap; align-items:center; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(240px,1fr)); gap:12px; }
+  label { display:block; font-size:12px; color:var(--mute); margin-bottom:4px; }
+  input, textarea, select { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:6px; font:inherit; background:#fff; }
+  textarea { min-height:120px; resize:vertical; font-family: ui-monospace, Menlo, Consolas, monospace; font-size:13px; }
+  button.b { background:var(--acc); color:#fff; border:0; padding:8px 14px; border-radius:6px; cursor:pointer; font:inherit; }
+  button.g { background:#fff; color:var(--ink); border:1px solid var(--line); padding:7px 12px; border-radius:6px; cursor:pointer; font:inherit; }
+  button.r { background:#fff; color:var(--bad); border:1px solid #f4c7b8; padding:7px 12px; border-radius:6px; cursor:pointer; font:inherit; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--line); vertical-align:top; }
+  th { font-size:12px; color:var(--mute); font-weight:600; }
+  tr.click { cursor:pointer; } tr.click:hover { background:#f9fafb; }
+  .pill { display:inline-block; padding:1px 8px; border-radius:99px; font-size:12px; background:#eef2f6; }
+  .pill.ok { background:#e3f5ec; color:var(--ok); } .pill.bad { background:#fdeee8; color:var(--bad); }
+  .mute { color:var(--mute); } .small { font-size:12px; }
+  .msg { padding:8px 12px; border-radius:10px; margin:6px 0; max-width:80%; white-space:pre-wrap; }
+  .msg.user { background:#e8f0ff; margin-left:auto; } .msg.assistant { background:#f1f3f5; }
+  .chatbox { max-height:480px; overflow:auto; padding:4px; }
+  .toast { position:fixed; bottom:20px; right:20px; background:var(--ink); color:#fff; padding:10px 14px; border-radius:8px; display:none; max-width:420px; }
+  .hidden { display:none !important; }
+  pre { white-space:pre-wrap; background:#f6f7f9; padding:10px; border-radius:6px; margin:0; font-size:12px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Zalo Harness</h1>
+  <nav id="nav"></nav>
+  <span style="flex:1"></span>
+  <button class="g" id="logout">Đăng xuất</button>
+</header>
+<main>
+  <section id="login" class="card hidden">
+    <h2>Đăng nhập quản trị</h2>
+    <label>Admin token (giá trị secret ADMIN_TOKEN)</label>
+    <div class="row"><input id="tok" type="password" style="flex:1"><button class="b" id="loginBtn">Vào</button></div>
+  </section>
+  <div id="views"></div>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s, el = document) => el.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtTime = (t) => (t ? new Date(t).toLocaleString("vi-VN") : "");
+let TOKEN = "";
+try { TOKEN = localStorage.getItem("zh_token") || ""; } catch {}
+
+function toast(msg, bad) {
+  const t = $("#toast"); t.textContent = msg; t.style.background = bad ? "#c4320a" : "#1c2430";
+  t.style.display = "block"; clearTimeout(t._h); t._h = setTimeout(() => (t.style.display = "none"), 3500);
+}
+async function api(path, opts = {}) {
+  const res = await fetch("/admin/api" + path, {
+    method: opts.method || "GET",
+    headers: { authorization: "Bearer " + TOKEN, "content-type": "application/json" },
+    body: opts.body ? JSON.stringify(opts.body) : undefined,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401) { showLogin(); throw new Error("Sai admin token"); }
+  if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+  return data;
+}
+
+const TABS = [
+  ["overview", "Tổng quan"], ["prompt", "System prompt"], ["kb", "Kho kiến thức"],
+  ["play", "Thử bot"], ["chats", "Cuộc trò chuyện"], ["settings", "Cài đặt"], ["logs", "Nhật ký"], ["events", "Sự kiện webhook"],
+];
+let current = "overview";
+function renderNav() {
+  $("#nav").innerHTML = TABS.map(([k, v]) => `<button data-k="${k}" class="${k === current ? "on" : ""}">${v}</button>`).join("");
+  $("#nav").onclick = (e) => { const k = e.target.dataset.k; if (k) { current = k; renderNav(); load(); } };
+}
+function showLogin() { $("#login").classList.remove("hidden"); $("#views").innerHTML = ""; }
+$("#loginBtn").onclick = () => {
+  TOKEN = $("#tok").value.trim();
+  try { localStorage.setItem("zh_token", TOKEN); } catch {}
+  $("#login").classList.add("hidden"); load();
+};
+$("#logout").onclick = () => { TOKEN = ""; try { localStorage.removeItem("zh_token"); } catch {} showLogin(); };
+
+async function load() {
+  if (!TOKEN) return showLogin();
+  const v = $("#views");
+  v.innerHTML = `<div class="card mute">Đang tải…</div>`;
+  try { await VIEWS[current](v); } catch (e) { v.innerHTML = `<div class="card"><span class="pill bad">Lỗi</span> ${esc(e.message)}</div>`; }
+}
+
+const VIEWS = {
+  async overview(v) {
+    const o = await api("/overview");
+    const sec = Object.entries(o.secrets).map(([k, ok]) => `<span class="pill ${ok ? "ok" : "bad"}">${k} ${ok ? "✓" : "chưa có"}</span>`).join(" ");
+    const whUrl = o.webhook?.url || "";
+    const whOk = whUrl === o.expected_webhook_url;
+    v.innerHTML = `
+      <div class="card"><h2>Secrets</h2><div class="row">${sec}</div>
+        <p class="small mute">Thêm secret trong Cloudflare Dashboard → Workers → zalo-harness → Settings → Variables and Secrets.</p></div>
+      <div class="card"><h2>Bot Zalo</h2>
+        ${o.bot?.error ? `<span class="pill bad">${esc(o.bot.error)}</span>` : o.bot ? `<b>${esc(o.bot.account_name)}</b> <span class="mute">id ${esc(o.bot.id)}</span>` : `<span class="mute">Chưa có ZALO_BOT_TOKEN</span>`}
+        <p>Webhook hiện tại: <code>${esc(whUrl || "(chưa đặt)")}</code> ${whOk ? '<span class="pill ok">đúng</span>' : '<span class="pill bad">chưa trỏ về Worker này</span>'}</p>
+        <p class="small mute">URL cần đặt: <code>${esc(o.expected_webhook_url)}</code></p>
+        <div class="row"><button class="b" id="setwh">Đặt webhook về Worker này</button><button class="r" id="delwh">Gỡ webhook</button></div>
+        <pre id="whres" class="hidden" style="margin-top:10px"></pre>
+      </div>
+      <div class="card"><h2>Hôm nay</h2><div class="grid">
+        <div><label>Lượt trả lời</label><b>${o.today.turns}</b></div>
+        <div><label>Token đã dùng</label><b>${Number(o.today.total).toLocaleString("vi-VN")}</b> / ${Number(o.settings.daily_token_budget).toLocaleString("vi-VN")}</div>
+        <div><label>Cuộc trò chuyện</label><b>${o.counts.chats}</b></div>
+        <div><label>Bài viết trong kho</label><b>${o.counts.articles}</b></div>
+        <div><label>Model mặc định</label><b>${esc(o.settings.model)}</b></div>
+        <div><label>Prompt đang dùng</label><b>${o.active_prompt_id ? "#" + o.active_prompt_id : "mặc định (chưa lưu)"}</b></div>
+      </div></div>`;
+    const show = (r) => { const p = $("#whres"); p.classList.remove("hidden"); p.textContent = JSON.stringify(r, null, 2); };
+    $("#setwh").onclick = async () => { try { show(await api("/webhook/set", { method: "POST", body: {} })); toast("Đã đặt webhook"); } catch (e) { toast(e.message, 1); } };
+    $("#delwh").onclick = async () => { if (!confirm("Gỡ webhook? Bot sẽ ngừng nhận tin.")) return; try { show(await api("/webhook/delete", { method: "POST", body: {} })); } catch (e) { toast(e.message, 1); } };
+  },
+
+  async prompt(v) {
+    const d = await api("/prompts");
+    v.innerHTML = `
+      <div class="card"><h2>System prompt đang dùng ${d.active.id ? "(#" + d.active.id + ")" : "(mặc định)"}</h2>
+        <textarea id="pc" style="min-height:340px">${esc(d.active.content)}</textarea>
+        <div class="row" style="margin-top:10px"><input id="pn" placeholder="Ghi chú cho phiên bản này (không bắt buộc)" style="flex:1">
+        <button class="b" id="psave">Lưu thành phiên bản mới và dùng ngay</button></div>
+        <p class="small mute">Bài viết đánh dấu "ghim" trong kho kiến thức được tự động nối vào cuối prompt. Giữ prompt ổn định giúp DeepSeek trúng cache, rẻ hơn nhiều.</p>
+      </div>
+      <div class="card"><h2>Các phiên bản</h2><table><tr><th>#</th><th>Ghi chú</th><th>Nội dung</th><th>Lúc tạo</th><th></th></tr>
+        ${d.versions.map((p) => `<tr><td>${p.id} ${p.active ? '<span class="pill ok">đang dùng</span>' : ""}</td><td>${esc(p.note || "")}</td>
+          <td class="small mute">${esc(p.preview)}…</td><td class="small">${fmtTime(p.created_at)}</td>
+          <td>${p.active ? "" : `<button class="g" data-act="${p.id}">Dùng lại</button>`} <button class="g" data-view="${p.id}">Nạp vào ô sửa</button></td></tr>`).join("") || '<tr><td colspan="5" class="mute">Chưa có phiên bản nào được lưu.</td></tr>'}
+      </table></div>`;
+    $("#psave").onclick = async () => { try { await api("/prompts", { method: "POST", body: { content: $("#pc").value, note: $("#pn").value } }); toast("Đã lưu và kích hoạt"); load(); } catch (e) { toast(e.message, 1); } };
+    v.onclick = async (e) => {
+      const a = e.target.dataset.act, w = e.target.dataset.view;
+      if (a) { await api(`/prompts/${a}/activate`, { method: "POST", body: {} }); toast("Đã chuyển phiên bản"); load(); }
+      if (w) { const p = await api(`/prompts/${w}`); $("#pc").value = p.content; $("#pn").value = "Sửa từ #" + w; window.scrollTo(0, 0); }
+    };
+  },
+
+  async kb(v) {
+    const list = await api("/articles");
+    v.innerHTML = `
+      <div class="card"><h2 id="ktitle">Thêm bài viết</h2>
+        <input type="hidden" id="kid">
+        <div class="grid"><div><label>Tiêu đề</label><input id="kt"></div><div><label>Từ khoá / tag (cách nhau dấu phẩy)</label><input id="kg"></div></div>
+        <label style="margin-top:8px">Nội dung (hướng dẫn, FAQ, mô tả hệ thống…)</label><textarea id="kc" style="min-height:220px"></textarea>
+        <div class="row" style="margin-top:8px"><label style="margin:0"><input type="checkbox" id="kp" style="width:auto"> Ghim: luôn đưa vào system prompt (cho thông tin ngắn, quan trọng)</label>
+        <span style="flex:1"></span><button class="g" id="knew">Bài mới</button><button class="b" id="ksave">Lưu</button></div>
+      </div>
+      <div class="card"><h2>Thử tìm kiếm</h2><div class="row"><input id="kq" placeholder="vd: quên mật khẩu" style="flex:1"><button class="g" id="ks">Tìm</button></div><div id="kres"></div></div>
+      <div class="card"><h2>${list.length} bài viết</h2><table><tr><th>#</th><th>Tiêu đề</th><th>Tag</th><th>Độ dài</th><th>Cập nhật</th><th></th></tr>
+        ${list.map((a) => `<tr><td>${a.id}</td><td>${esc(a.title)} ${a.pinned ? '<span class="pill ok">ghim</span>' : ""}</td><td class="small">${esc(a.tags)}</td>
+        <td class="small">${a.length}</td><td class="small">${fmtTime(a.updated_at)}</td>
+        <td><button class="g" data-edit="${a.id}">Sửa</button> <button class="r" data-del="${a.id}">Xoá</button></td></tr>`).join("") || '<tr><td colspan="6" class="mute">Kho đang trống. Thêm bài hướng dẫn đầu tiên ở trên.</td></tr>'}
+      </table></div>`;
+    const clear = () => { $("#kid").value = ""; $("#kt").value = ""; $("#kg").value = ""; $("#kc").value = ""; $("#kp").checked = false; $("#ktitle").textContent = "Thêm bài viết"; };
+    $("#knew").onclick = clear;
+    $("#ksave").onclick = async () => {
+      const id = $("#kid").value, body = { title: $("#kt").value, tags: $("#kg").value, content: $("#kc").value, pinned: $("#kp").checked };
+      try { await api(id ? `/articles/${id}` : "/articles", { method: id ? "PUT" : "POST", body }); toast("Đã lưu"); load(); } catch (e) { toast(e.message, 1); }
+    };
+    $("#ks").onclick = async () => {
+      const r = await api("/articles/search?q=" + encodeURIComponent($("#kq").value));
+      $("#kres").innerHTML = r.length ? r.map((a) => `<p><b>#${a.id} ${esc(a.title)}</b><br><span class="small mute">${esc(a.content.slice(0, 200))}…</span></p>`).join("") : '<p class="mute">Không thấy bài nào.</p>';
+    };
+    v.onclick = async (e) => {
+      const ed = e.target.dataset.edit, del = e.target.dataset.del;
+      if (ed) { const a = await api(`/articles/${ed}`); $("#kid").value = a.id; $("#kt").value = a.title; $("#kg").value = a.tags; $("#kc").value = a.content; $("#kp").checked = !!a.pinned; $("#ktitle").textContent = "Sửa bài #" + a.id; window.scrollTo(0, 0); }
+      if (del && confirm("Xoá bài viết #" + del + "?")) { await api(`/articles/${del}`, { method: "DELETE" }); toast("Đã xoá"); load(); }
+    };
+  },
+
+  async play(v) {
+    v.innerHTML = `
+      <div class="card"><h2>Thử bot (không gửi qua Zalo)</h2>
+        <p class="small mute">Dùng đúng system prompt, kho kiến thức và cài đặt hiện tại. Công cụ notify_admin không gửi thật.</p>
+        <div class="row small" style="margin-bottom:8px">
+          <label style="margin:0"><input type="checkbox" id="pgrp" style="width:auto"> Giả lập nhóm (chat id <code>playground:group</code>, đặt prompt riêng cho nó ở tab Cuộc trò chuyện)</label>
+          <input id="pname" placeholder="Tên người gửi, vd: Mẹ Lan" style="width:200px">
+          <label style="margin:0"><input type="checkbox" id="psil" style="width:auto"> Chỉ ghi vào nhóm, bot không trả lời</label>
+        </div>
+        <div class="chatbox" id="pbox"></div>
+        <div class="row" style="margin-top:10px"><input id="pin" placeholder="Nhập câu hỏi như người dùng…" style="flex:1"><button class="b" id="psend">Gửi</button><button class="g" id="preset">Xoá lịch sử thử</button></div>
+        <pre id="pmeta" class="small" style="margin-top:10px"></pre>
+      </div>`;
+    const box = $("#pbox");
+    const add = (role, text) => { box.insertAdjacentHTML("beforeend", `<div class="msg ${role}">${esc(text)}</div>`); box.scrollTop = box.scrollHeight; };
+    const send = async () => {
+      const t = $("#pin").value.trim(); if (!t) return; $("#pin").value = "";
+      const group = $("#pgrp").checked, name = $("#pname").value.trim() || "Admin (thử)", silent = group && $("#psil").checked;
+      add("user", group ? `${name}: ${t}` : t); $("#psend").disabled = true;
+      try {
+        const r = await api("/playground", { method: "POST", body: { text: t, group, as_name: name, silent } });
+        if (r.logged) return;
+        add("assistant", r.reply);
+        $("#pmeta").textContent = `model ${r.model} · vào ${r.usage.prompt} (cache ${r.usage.hit}) · ra ${r.usage.completion} · tool ${r.toolCalls} · ${r.latency} ms${r.error ? " · LỖI: " + r.error : ""}`;
+      } catch (e) { toast(e.message, 1); } finally { $("#psend").disabled = false; }
+    };
+    $("#psend").onclick = send; $("#pin").onkeydown = (e) => { if (e.key === "Enter") send(); };
+    $("#preset").onclick = async () => { await api("/playground", { method: "POST", body: { reset: true, group: $("#pgrp").checked } }); box.innerHTML = ""; toast("Đã xoá"); };
+  },
+
+  async chats(v) {
+    const list = await api("/chats");
+    v.innerHTML = `<div class="card"><h2>Cuộc trò chuyện</h2><table><tr><th>chat_id</th><th>Loại</th><th>Người gửi gần nhất</th><th>Số tin</th><th>Gần nhất</th></tr>
+      ${list.map((c) => `<tr class="click" data-chat="${esc(c.chat_id)}"><td class="small">${esc(c.chat_id)} ${c.prompt_override ? '<span class="pill">prompt riêng</span>' : ""}</td><td>${esc(c.chat_type || "")}</td><td>${esc(c.last_sender || "")}</td><td>${c.message_count}</td><td class="small">${fmtTime(c.last_at)}</td></tr>`).join("") || '<tr><td colspan="5" class="mute">Chưa có ai nhắn.</td></tr>'}
+      </table></div><div id="cdetail"></div>`;
+    v.onclick = async (e) => {
+      const tr = e.target.closest("tr[data-chat]"); if (!tr) return;
+      const id = tr.dataset.chat, d = await api(`/chats/${encodeURIComponent(id)}`);
+      $("#cdetail").innerHTML = `<div class="card"><h2>Chat ${esc(id)}</h2>
+        ${d.summary ? `<label>Tóm tắt cũ</label><pre>${esc(d.summary)}</pre>` : ""}
+        ${d.group_log && d.group_log.length ? `<label>Nhật ký tin nhóm (${d.group_stats.n} tin, hiện 300 tin gần nhất)</label><pre style="max-height:300px;overflow:auto">${esc(d.group_log.map((g) => `[${fmtTime(g.at)}] ${g.user_name || "?"}: ${g.text}`).join("\n"))}</pre><label style="margin-top:10px">Hỏi đáp với bot</label>` : ""}
+        <div class="chatbox">${d.messages.map((m) => `<div class="msg ${m.role}">${esc(m.content)}</div>`).join("") || '<p class="mute">Lịch sử trống.</p>'}</div>
+        <label style="margin-top:10px">Ghi chú / prompt riêng cho chat này (nối vào cuối system prompt)</label><textarea id="cov">${esc(d.prompt_override || "")}</textarea>
+        <div class="row" style="margin-top:8px"><button class="b" id="covs">Lưu prompt riêng</button><button class="r" id="creset">Xoá lịch sử chat</button></div>
+        <label style="margin-top:12px">Nhắn trực tiếp cho người dùng (không qua model)</label>
+        <div class="row"><input id="cmsg" style="flex:1"><button class="g" id="csend">Gửi</button></div></div>`;
+      $("#covs").onclick = async () => { await api(`/chats/${encodeURIComponent(id)}/prompt`, { method: "PUT", body: { prompt_override: $("#cov").value } }); toast("Đã lưu"); };
+      $("#creset").onclick = async () => { if (confirm("Xoá lịch sử chat này (gồm cả nhật ký tin nhóm)?")) { await api(`/chats/${encodeURIComponent(id)}/reset`, { method: "POST", body: { group_log: true } }); toast("Đã xoá"); } };
+      $("#csend").onclick = async () => { try { await api(`/chats/${encodeURIComponent(id)}/send`, { method: "POST", body: { text: $("#cmsg").value } }); $("#cmsg").value = ""; toast("Đã gửi"); } catch (e) { toast(e.message, 1); } };
+    };
+  },
+
+  async settings(v) {
+    const s = await api("/settings");
+    const F = [
+      ["bot_enabled", "Bật bot", "bool"], ["model", "Model mặc định", "select:deepseek-flash,deepseek-v4-pro"], ["thinking", "Bật chế độ suy nghĩ (chậm hơn)", "bool"],
+      ["temperature", "Temperature", "num"], ["max_output_tokens", "Token trả lời tối đa", "num"], ["history_messages", "Số tin giữ nguyên trong context", "num"],
+      ["max_tool_rounds", "Số vòng gọi tool tối đa", "num"], ["rate_limit_per_min", "Giới hạn tin / phút / chat", "num"], ["daily_token_budget", "Ngân sách token / ngày (0 = không giới hạn)", "num"],
+      ["parse_mode", "Định dạng tin Zalo", "select:,markdown,html"], ["admin_user_ids", "user_id admin (dùng /id để xem), cách nhau dấu phẩy", "list"],
+      ["notify_chat_ids", "chat_id nhận thông báo chuyển nhân viên", "list"], ["fallback_message", "Tin khi lỗi", "text"],
+      ["unsupported_message", "Tin khi nhận ảnh/sticker/voice", "text"], ["rate_limit_message", "Tin khi gửi quá nhanh", "text"],
+      ["group_mode", "Trong nhóm: mention = chỉ trả lời khi được gọi · all = trả lời mọi tin · silent = chỉ ghi", "select:mention,all,silent"],
+      ["group_triggers", "Từ gọi bot trong nhóm (ngoài @tên bot), vd: bot, trợ lý", "list"],
+      ["group_context_messages", "Số tin nhóm gần nhất đưa vào context", "num"], ["group_retention_days", "Giữ nhật ký tin nhóm (ngày, 0 = mãi mãi)", "num"],
+      ["log_webhook_events", "Ghi sự kiện webhook để kiểm tra", "bool"],
+    ];
+    const input = ([k, , t]) => {
+      const val = s[k];
+      if (t === "bool") return `<select id="s_${k}"><option value="true" ${val ? "selected" : ""}>Bật</option><option value="false" ${!val ? "selected" : ""}>Tắt</option></select>`;
+      if (t.startsWith("select:")) return `<select id="s_${k}">${t.slice(7).split(",").map((o) => `<option value="${o}" ${o === val ? "selected" : ""}>${o || "(chữ thường)"}</option>`).join("")}</select>`;
+      if (t === "list") return `<input id="s_${k}" value="${esc((val || []).join(", "))}">`;
+      return `<input id="s_${k}" value="${esc(val)}">`;
+    };
+    v.innerHTML = `<div class="card"><h2>Cài đặt</h2><div class="grid">${F.map((f) => `<div><label>${f[1]}</label>${input(f)}</div>`).join("")}</div>
+      <div class="row" style="margin-top:12px"><button class="b" id="ssave">Lưu cài đặt</button></div></div>`;
+    $("#ssave").onclick = async () => {
+      const body = {}; for (const [k] of F) body[k] = $("#s_" + k).value;
+      try { await api("/settings", { method: "PUT", body }); toast("Đã lưu"); } catch (e) { toast(e.message, 1); }
+    };
+  },
+
+  async events(v) {
+    const list = await api("/events?limit=100");
+    v.innerHTML = `<div class="card"><h2>${list.length} sự kiện webhook gần nhất</h2>
+      <p class="small mute">Dữ liệu gốc Zalo gửi về. Dùng để kiểm tra trong nhóm Zalo gửi những tin nào và đánh dấu mention ra sao. Tắt ở tab Cài đặt khi không cần.</p>
+      <table><tr><th>Lúc</th><th>Chat</th><th>Sự kiện</th><th>Dữ liệu</th></tr>
+      ${list.map((e) => `<tr><td class="small">${fmtTime(e.created_at)}</td><td class="small">${esc(e.chat_type || "")}<br><span class="mute">${esc(e.chat_id || "")}</span></td><td class="small">${esc(e.event_name || "")}</td><td><pre style="max-height:160px;overflow:auto">${esc(e.raw)}</pre></td></tr>`).join("") || '<tr><td colspan="4" class="mute">Chưa có sự kiện.</td></tr>'}
+      </table></div>`;
+  },
+
+  async logs(v) {
+    const list = await api("/logs?limit=150");
+    v.innerHTML = `<div class="card"><h2>Nhật ký ${list.length} lượt gần nhất</h2><table><tr><th>Lúc</th><th>Chat</th><th>Hỏi</th><th>Trả lời</th><th>Token vào/cache/ra</th><th>Tool</th><th>ms</th></tr>
+      ${list.map((l) => `<tr><td class="small">${fmtTime(l.created_at)}</td><td class="small">${esc(l.user_name || "")}<br><span class="mute">${esc(l.chat_id)}</span></td>
+      <td class="small">${esc((l.input_text || "").slice(0, 160))}</td><td class="small">${l.error ? `<span class="pill bad">${esc(l.error)}</span><br>` : ""}${esc((l.reply_text || "").slice(0, 200))}</td>
+      <td class="small">${l.prompt_tokens}/${l.cache_hit_tokens}/${l.completion_tokens}</td><td>${l.tool_calls}</td><td class="small">${l.latency_ms}</td></tr>`).join("") || '<tr><td colspan="7" class="mute">Chưa có lượt nào.</td></tr>'}
+      </table></div>`;
+  },
+};
+
+renderNav();
+load();
+</script>
+</body>
+</html>
