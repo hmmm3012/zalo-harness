@@ -156,7 +156,7 @@ async function handleAdmin(request, env, url, p) {
   if (p === "/playground" && method === "POST") {
     const id = `playground:${body.group ? "group" : body.session || "default"}`;
     if (body.reset) return json(await session(env, id).reset(true));
-    const opts = { group: !!body.group, silent: !!body.silent };
+    const opts = { group: !!body.group, silent: !!body.silent, imageUrl: body.image_url ? String(body.image_url) : undefined };
     return json(await session(env, id).playground(id, String(body.text || ""), String(body.as_name || "Admin (thử)"), opts));
   }
 

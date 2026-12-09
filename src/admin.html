@@ -194,6 +194,7 @@ const VIEWS = {
         <div class="row small" style="margin-bottom:8px">
           <label style="margin:0"><input type="checkbox" id="pgrp" style="width:auto"> Giả lập nhóm (chat id <code>playground:group</code>, đặt prompt riêng cho nó ở tab Cuộc trò chuyện)</label>
           <input id="pname" placeholder="Tên người gửi, vd: Mẹ Lan" style="width:200px">
+          <input id="pimg" placeholder="Link ảnh gửi kèm (không bắt buộc)" style="width:260px">
           <label style="margin:0"><input type="checkbox" id="psil" style="width:auto"> Chỉ ghi vào nhóm, bot không trả lời</label>
         </div>
         <div class="chatbox" id="pbox"></div>
@@ -203,11 +204,11 @@ const VIEWS = {
     const box = $("#pbox");
     const add = (role, text) => { box.insertAdjacentHTML("beforeend", `<div class="msg ${role}">${esc(text)}</div>`); box.scrollTop = box.scrollHeight; };
     const send = async () => {
-      const t = $("#pin").value.trim(); if (!t) return; $("#pin").value = "";
+      const t = $("#pin").value.trim(), img = $("#pimg").value.trim(); if (!t && !img) return; $("#pin").value = ""; $("#pimg").value = "";
       const group = $("#pgrp").checked, name = $("#pname").value.trim() || "Admin (thử)", silent = group && $("#psil").checked;
-      add("user", group ? `${name}: ${t}` : t); $("#psend").disabled = true;
+      add("user", (group ? `${name}: ` : "") + (img ? "[ảnh] " : "") + t); $("#psend").disabled = true;
       try {
-        const r = await api("/playground", { method: "POST", body: { text: t, group, as_name: name, silent } });
+        const r = await api("/playground", { method: "POST", body: { text: t, group, as_name: name, silent, image_url: img || undefined } });
         if (r.logged) return;
         add("assistant", r.reply);
         $("#pmeta").textContent = `model ${r.model} · vào ${r.usage.prompt} (cache ${r.usage.hit}) · ra ${r.usage.completion} · tool ${r.toolCalls} · ${r.latency} ms${r.error ? " · LỖI: " + r.error : ""}`;
@@ -252,6 +253,7 @@ const VIEWS = {
       ["group_triggers", "Từ gọi bot trong nhóm (ngoài @tên bot), vd: bot, trợ lý", "list"],
       ["group_context_messages", "Số tin nhóm gần nhất đưa vào context", "num"], ["group_retention_days", "Giữ nhật ký tin nhóm (ngày, 0 = mãi mãi)", "num"],
       ["log_webhook_events", "Ghi sự kiện webhook để kiểm tra", "bool"],
+      ["vision_enabled", "Đọc ảnh người dùng gửi", "bool"], ["vision_model", "Model đọc ảnh (khi model chính không đọc được ảnh)", "select:deepseek-flash"],
     ];
     const input = ([k, , t]) => {
       const val = s[k];

@@ -20,6 +20,8 @@ export const DEFAULT_SETTINGS = {
   group_context_messages: 80,
   group_retention_days: 60,
   log_webhook_events: true,
+  vision_enabled: true,
+  vision_model: "deepseek-flash",
 };
 
 export const DEFAULT_PROMPT = `Bạn là trợ lý hỗ trợ người dùng qua Zalo cho phần mềm [TÊN PHẦN MỀM]. Nhiệm vụ của bạn là hướng dẫn sử dụng phần mềm và giải đáp thắc mắc liên quan đến hệ thống.
@@ -31,6 +33,7 @@ Nguyên tắc:
 - Nếu không tìm thấy thông tin, nói rõ là mình chưa có thông tin đó, hỏi thêm chi tiết, hoặc dùng công cụ notify_admin để chuyển cho nhân viên hỗ trợ.
 - Khi hướng dẫn thao tác, viết thành các bước đánh số, mỗi bước một dòng.
 - Zalo không hiển thị markdown: không dùng **, #, bảng hay khối code.
+- Người dùng có thể gửi ảnh, thường là ảnh chụp màn hình. Đọc kỹ nội dung ảnh (thông báo lỗi, màn hình đang mở) để hướng dẫn đúng. Muốn xem lại ảnh đã gửi trước đó thì dùng công cụ describe_image với id ảnh.
 - Không bao giờ hỏi hoặc ghi nhận mật khẩu, mã OTP hay thông tin thanh toán của người dùng.
 - Câu hỏi ngoài phạm vi phần mềm: lịch sự cho biết bạn chỉ hỗ trợ về phần mềm.`;
 

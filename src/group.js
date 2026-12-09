@@ -35,8 +35,9 @@ export function fmtTime(ts) {
 // Mô tả ngắn một tin nhắn để lưu vào nhật ký nhóm
 export function describeMessage(m, ev = "") {
   const text = String(m.text ?? m.caption ?? "").trim();
-  if (text) return ev.includes("image") ? `[ảnh] ${text}` : text;
-  if (ev.includes("image")) return "[gửi một ảnh]";
+  const img = ev.includes("image") ? `[ảnh id:${m.message_id}]` : "";
+  if (text) return img ? `${img} ${text}` : text;
+  if (img) return `${img} (gửi một ảnh)`;
   if (ev.includes("sticker")) return "[gửi sticker]";
   if (ev.includes("voice")) return "[gửi tin nhắn thoại]";
   return "[tin nhắn bot không đọc được]";

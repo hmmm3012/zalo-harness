@@ -63,11 +63,33 @@ export const GROUP_TOOL_DEFS = [
   },
 ];
 
-export const toolsFor = (isGroup) => (isGroup ? GROUP_TOOL_DEFS : TOOL_DEFS);
+export const IMAGE_TOOL_DEF = {
+  type: "function",
+  function: {
+    name: "describe_image",
+    description:
+      "Xem lại một ảnh đã được gửi trước đó trong cuộc trò chuyện này, theo id ảnh (dạng [ảnh id:...] trong tin nhắn) hoặc 'latest' cho ảnh gần nhất. Có thể hỏi một câu cụ thể về ảnh.",
+    parameters: {
+      type: "object",
+      properties: {
+        image_id: { type: "string", description: "id ảnh, hoặc 'latest'" },
+        question: { type: "string", description: "Câu hỏi về ảnh, bỏ trống để lấy mô tả chung" },
+      },
+      required: ["image_id"],
+    },
+  },
+};
+
+export const toolsFor = (isGroup, vision = true) => [...(isGroup ? GROUP_TOOL_DEFS : TOOL_DEFS), ...(vision ? [IMAGE_TOOL_DEF] : [])];
 
 const EXCERPT = 1800;
 
 const HANDLERS = {
+  async describe_image(args, ctx) {
+    if (!ctx.describeImage) return { error: "Không dùng được ở đây" };
+    return ctx.describeImage(args || {});
+  },
+
   async read_group_messages(args, ctx) {
     if (!ctx.readGroup) return { error: "Chỉ dùng được trong nhóm" };
     return ctx.readGroup(args || {});

@@ -18,7 +18,8 @@ D1 `zalo-harness-db`: system prompt (có phiên bản), kho kiến thức + ch�
 | `src/index.js` | Router: webhook, API admin, trang admin |
 | `src/session.js` | Durable Object: harness, dựng context, vòng lặp agent, tóm tắt lịch sử, lệnh `/reset` `/id` `/model` `/debug` |
 | `src/group.js` | Chế độ nhóm: lưu mọi tin nhóm, nhận biết khi bot được gọi, đọc lại tin theo thời gian / từ khoá |
-| `src/tools.js` | Registry tool: `search_knowledge`, `get_article`, `notify_admin` (chat 1-1) và `read_group_messages` (nhóm) |
+| `src/media.js` | Ảnh: lưu `photo_url` theo `message_id`, đưa ảnh cho model, tự đổi sang base64 nếu DeepSeek không tải được link |
+| `src/tools.js` | Registry tool: `search_knowledge`, `get_article`, `notify_admin` (chat 1-1), `read_group_messages` (nhóm), `describe_image` (cả hai) |
 | `src/store.js` | Truy cập D1, prompt mặc định, cài đặt mặc định |
 | `src/deepseek.js`, `src/zalo.js` | Client API |
 | `src/admin.html` | Trang quản trị |
@@ -31,6 +32,13 @@ D1 `zalo-harness-db`: system prompt (có phiên bản), kho kiến thức + ch�
 - Khi trả lời, model thấy `group_context_messages` tin gần nhất và có thể gọi `read_group_messages` để đọc xa hơn.
 - Prompt riêng cho từng nhóm đặt ở trang admin → Cuộc trò chuyện.
 - Tab "Sự kiện webhook" lưu 300 payload gần nhất để kiểm tra Zalo gửi gì (tắt bằng `log_webhook_events`).
+
+## Đọc ảnh
+
+- Zalo gửi ảnh qua sự kiện `message.image.received`, link ảnh ở `message.photo_url`, chữ kèm theo ở `message.caption`.
+- Lượt có ảnh: ảnh được đưa thẳng vào tin nhắn user (`image_url`). Model chính không đọc được ảnh (`deepseek-v4-pro`) thì lượt đó dùng `vision_model`.
+- Ảnh được lưu link 90 ngày; model xem lại ảnh cũ bằng `describe_image` với id dạng `[ảnh id:...]`.
+- Tắt bằng `vision_enabled`.
 
 ## Secrets (bắt buộc)
 

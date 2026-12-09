@@ -4,6 +4,7 @@ import { chatCompletion, addUsage } from "./deepseek.js";
 import { sendText, sendTyping, setZaloBase } from "./zalo.js";
 import { toolsFor, runTool } from "./tools.js";
 import * as G from "./group.js";
+import * as M from "./media.js";
 import { getSettings, activePrompt, pinnedArticles, chatOverride, upsertChat, logTurn, tokensToday } from "./store.js";
 
 const MODEL_ALIASES = { flash: "deepseek-flash", pro: "deepseek-v4-pro" };
@@ -18,6 +19,7 @@ export class ChatSession extends DurableObject {
     this.sql.exec("CREATE TABLE IF NOT EXISTS seen(message_id TEXT PRIMARY KEY, at INTEGER NOT NULL)");
     this.sql.exec("CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT)");
     G.initGroupTables(this.sql);
+    M.initMediaTables(this.sql);
   }
 
   // ---------- meta helpers ----------
@@ -64,12 +66,14 @@ export class ChatSession extends DurableObject {
   async playground(chatId, text, userName = "Admin", opts = {}) {
     const settings = await getSettings(this.env.DB);
     await upsertChat(this.env.DB, chatId, opts.group ? "PLAYGROUND_GROUP" : "PLAYGROUND", userName);
+    const imageId = opts.imageUrl ? `pg${Date.now()}` : undefined;
+    if (imageId) M.recordImage(this.sql, { messageId: imageId, url: opts.imageUrl, caption: text, userName, at: Date.now() });
     if (opts.group) {
-      G.logGroupMessage(this.sql, { userName, text, event: "playground", at: Date.now() });
+      G.logGroupMessage(this.sql, { userName, text: `${imageId ? `[ảnh id:${imageId}] ` : ""}${text}`, event: "playground", at: Date.now() });
       if (opts.silent) return { logged: true };
     }
     const r = await this.runTurn(
-      { chatId, userName, chatType: opts.group ? "GROUP" : "PLAYGROUND", isGroup: !!opts.group, text, date: Date.now() },
+      { chatId, userName, chatType: opts.group ? "GROUP" : "PLAYGROUND", isGroup: !!opts.group, text, date: Date.now(), imageUrl: opts.imageUrl, imageId },
       settings,
       { dryRun: true }
     );
@@ -109,6 +113,10 @@ export class ChatSession extends DurableObject {
     const text = String(m.text ?? m.caption ?? "").trim();
     const isAdmin = (settings.admin_user_ids || []).includes(String(user.id));
     const isGroup = G.isGroupChat(m.chat?.chat_type);
+    const photoUrl = M.photoUrlOf(m);
+    if (photoUrl && m.message_id != null) {
+      M.recordImage(this.sql, { messageId: m.message_id, url: photoUrl, caption: text, userName: user.display_name, at: G.normTs(m.date) });
+    }
 
     if (isGroup) {
       // Ghi mọi tin nhóm, rồi chỉ xử lý tiếp khi bot được gọi
@@ -133,7 +141,7 @@ export class ChatSession extends DurableObject {
       if (handled) return;
     }
 
-    if (!text) {
+    if (!text && !(photoUrl && settings.vision_enabled)) {
       await reply(settings.unsupported_message);
       return;
     }
@@ -149,7 +157,10 @@ export class ChatSession extends DurableObject {
 
     await sendTyping(env.ZALO_BOT_TOKEN, chatId);
     const input = { chatId, userId: user.id, userName: user.display_name, chatType: m.chat?.chat_type, isGroup, text, date: m.date };
-    if (ev.includes("image")) input.note = "Người dùng có gửi kèm một hình ảnh (bot chưa xem được ảnh).";
+    if (photoUrl && settings.vision_enabled) {
+      input.imageUrl = photoUrl;
+      input.imageId = m.message_id;
+    } else if (ev.includes("image")) input.note = "Người dùng có gửi kèm một hình ảnh (bot chưa xem được ảnh).";
     const r = await this.runTurn(input, settings);
     await reply(r.reply);
     if (isGroup) G.logGroupMessage(this.sql, { userName: "Bot", text: r.reply, event: "bot.reply", at: Date.now() });
@@ -208,7 +219,8 @@ export class ChatSession extends DurableObject {
   async runTurn(input, settings, { dryRun = false } = {}) {
     const env = this.env;
     const t0 = Date.now();
-    const model = this.getMeta("model") || settings.model;
+    const baseModel = this.getMeta("model") || settings.model;
+    const model = input.imageUrl && !M.supportsVision(baseModel) ? settings.vision_model : baseModel;
     const usage = { prompt: 0, hit: 0, completion: 0 };
     let toolCalls = 0;
     let replyText = "";
@@ -243,7 +255,10 @@ export class ChatSession extends DurableObject {
         });
       }
       const userContent = formatUser(input);
-      messages.push({ role: "user", content: userContent });
+      messages.push({
+        role: "user",
+        content: input.imageUrl ? [{ type: "text", text: userContent }, M.imagePart(input.imageUrl)] : userContent,
+      });
 
       const toolCtx = {
         env,
@@ -252,13 +267,14 @@ export class ChatSession extends DurableObject {
         userName: input.userName,
         dryRun,
         readGroup: input.isGroup ? (args) => G.readGroupMessages(this.sql, args) : null,
+        describeImage: (args) => M.describeImage(env, this.sql, settings, args),
       };
       for (let round = 0; round <= settings.max_tool_rounds; round++) {
         const useTools = round < settings.max_tool_rounds;
-        const res = await chatCompletion(env, {
+        const res = await M.completeWithImages(env, {
           model,
           messages,
-          tools: useTools ? toolsFor(input.isGroup) : undefined,
+          tools: useTools ? toolsFor(input.isGroup, settings.vision_enabled) : undefined,
           temperature: settings.temperature,
           thinking: settings.thinking,
           maxTokens: settings.max_output_tokens,
@@ -347,5 +363,6 @@ function formatUser(input) {
   const when = new Date(ts).toLocaleString("vi-VN", { timeZone: "Asia/Ho_Chi_Minh" });
   const who = input.userName ? `${input.userName}` : "người dùng";
   const group = input.isGroup ? " · trong nhóm" : "";
-  return `[${who}${group} · ${when}]${input.note ? `\n(${input.note})` : ""}\n${input.text}`;
+  const img = input.imageId != null ? `\n[ảnh id:${input.imageId}]${input.text ? "" : " (gửi một ảnh, không kèm chữ)"}` : "";
+  return `[${who}${group} · ${when}]${input.note ? `\n(${input.note})` : ""}${img}${input.text ? `\n${input.text}` : ""}`;
 }
